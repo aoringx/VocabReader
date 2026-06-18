@@ -6,6 +6,7 @@ import torch
 from kokoro import KModel, KPipeline
 
 REPO_ID = "hexgrad/Kokoro-82M"
+SAMPLE_RATE = 24000
 
 VOICES = {
     "Heart": "af_heart",
@@ -69,14 +70,18 @@ def language_for_voice(voice: str) -> str:
     return first_voice[0]
 
 
-def load_text(args: argparse.Namespace) -> str:
+def load_text_lines(args: argparse.Namespace) -> list[str]:
     # Stop before loading the model if the input text is missing.
     if not args.input:
         raise SystemExit("Provide a text file with --input.")
     text_path = Path(args.input)
     if not text_path.is_file():
         raise SystemExit(f"Text file not found: {text_path}")
-    return text_path.read_text(encoding="utf-8").strip()
+    return [
+        line.strip()
+        for line in text_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def list_voices() -> None:
@@ -111,6 +116,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Output WAV path. Defaults to the input filename with .wav extension.",
     )
     parser.add_argument(
+        "--line-pause",
+        type=float,
+        default=1.0,
+        help="Seconds of silence to insert between vocabulary lines. Default: 1.0.",
+    )
+    parser.add_argument(
         "--list-voices",
         action="store_true",
         help="Print available voice ids and exit.",
@@ -121,7 +132,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def write_audio(path: Path, audio: torch.Tensor) -> None:
     # Kokoro returns 24 kHz mono audio tensors.
     path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(path, audio.numpy(), 24000)
+    sf.write(path, audio.detach().cpu().numpy(), SAMPLE_RATE)
 
 
 def main() -> None:
@@ -132,9 +143,11 @@ def main() -> None:
         list_voices()
         return
 
-    text = load_text(args)
-    if not text:
+    lines = load_text_lines(args)
+    if not lines:
         raise SystemExit("No text to convert.")
+    if args.line_pause < 0:
+        raise SystemExit("--line-pause must be zero or greater.")
 
     device = pick_device(args.device)
     voice = args.voice.strip()
@@ -158,15 +171,31 @@ def main() -> None:
     audio_chunks: list[torch.Tensor] = []
 
     print(f"Generating with voice={voice}, speed={args.speed}...")
-    # Long text is split into chunks that fit Kokoro's phoneme context window.
-    chunks = list(pipeline(text, voice, args.speed))
+    pause_samples = int(SAMPLE_RATE * args.line_pause)
     with torch.no_grad():
-        for index, (_, phonemes, _) in enumerate(chunks, start=1):
-            # Pick the voice reference tensor that matches this chunk length.
-            ref_s = voice_pack[len(phonemes) - 1]
-            audio = model(phonemes, ref_s, args.speed)
-            audio_chunks.append(audio)
-            print(f"Generated chunk {index}/{len(chunks)}")
+        for line_index, line in enumerate(lines, start=1):
+            # Generate each vocabulary line independently so the input line is the output chunk boundary.
+            line_parts = []
+            for _, phonemes, _ in pipeline(line, voice, args.speed):
+                ref_s = voice_pack[len(phonemes) - 1]
+                line_parts.append(model(phonemes, ref_s, args.speed))
+
+            if not line_parts:
+                continue
+
+            line_audio = torch.cat(line_parts) if len(line_parts) > 1 else line_parts[0]
+            audio_chunks.append(line_audio)
+
+            if pause_samples and line_index < len(lines):
+                audio_chunks.append(
+                    torch.zeros(
+                        pause_samples,
+                        dtype=line_audio.dtype,
+                        device=line_audio.device,
+                    )
+                )
+
+            print(f"Generated chunk {line_index}/{len(lines)}")
 
     if not audio_chunks:
         raise SystemExit("No audio was generated.")

@@ -126,6 +126,12 @@ python src/txt_to_wav.py --input data/processed/combined.txt --voice af_bella --
 python src/txt_to_wav.py --input data/processed/combined.txt --voice af_heart,af_bella --output data/processed/blended.wav
 ```
 
+Each non-empty TXT line is generated as its own vocabulary chunk. By default, the script inserts 1 second of silence between vocabulary lines. Override that pause if needed:
+
+```bash
+python src/txt_to_wav.py --input data/processed/combined.txt --line-pause 1.5
+```
+
 List voices:
 
 ```bash
