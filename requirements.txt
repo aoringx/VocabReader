@@ -1,0 +1,5 @@
+kokoro>=0.9.2,<1
+numpy<2
+soundfile
+torch==2.2.2
+transformers<5

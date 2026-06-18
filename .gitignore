@@ -1,0 +1,32 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python caches and build output
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Local configuration and secrets
+.env
+.env.*
+
+# Generated audio output
+*.wav
+*.mp3
+*.flac
+
+# Local vocabulary data
+data/
+
+# Notebook and editor state
+.ipynb_checkpoints/
+.DS_Store
+.vscode/
+.idea/
